@@ -1,8 +1,12 @@
 # TubeCast: API (FastAPI) + interfaz (Streamlit) con red host.
 # Con network_mode: host ambos contenedores comparten la red del anfitrión, por eso
-# la interfaz llama a la API en http://127.0.0.1:8000: "127.0.0.1" es el propio
+# la interfaz llama a la API en http://127.0.0.1:${API_PORT}: "127.0.0.1" es el propio
 # anfitrión (tu computadora o la instancia EC2), no el contenedor de la interfaz.
 # Con host no se usan "ports": cada proceso escucha directamente en su puerto.
+#
+# Puertos y URL vienen de la configuración externa (.env de la raíz, que Compose lee
+# para interpolar ${...}). Si cambias API_PORT, cambian juntos el comando de uvicorn,
+# el healthcheck y la URL que recibe la interfaz. Valores por omisión: 8000 / 8501.
 name: tubecast
 
 services:
@@ -14,9 +18,9 @@ services:
       dockerfile: src/frontend/Dockerfile
     # La interfaz no recibe el .env (no necesita credenciales), sólo la URL de la API.
     environment:
-      API_URL: http://127.0.0.1:8000
+      API_URL: http://127.0.0.1:${API_PORT:-8000}
     network_mode: host
-    command: ["streamlit", "run", "src/frontend/app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    command: ["streamlit", "run", "src/frontend/app.py", "--server.port=${UI_PORT:-8501}", "--server.address=0.0.0.0"]
     depends_on:
       - api
 
@@ -29,16 +33,19 @@ services:
     # Configuración privada fuera de Git y fuera de la imagen.
     env_file:
       - .env
+    environment:
+      API_PORT: ${API_PORT:-8000}
     network_mode: host
     # Sólo se usa con MODEL_SOURCE=local (artefacto propio transferido en privado).
     volumes:
       - ./artifacts:/code/artifacts:ro
     # API_HOST viene del .env de la raíz: 127.0.0.1 en EC2 (la API no se expone);
     # en Docker Desktop puede ser 0.0.0.0 para abrir /docs desde el navegador local.
-    command: ["uvicorn", "src.api.main:app", "--host", "${API_HOST:-127.0.0.1}", "--port", "8000"]
+    command: ["uvicorn", "src.api.main:app", "--host", "${API_HOST:-127.0.0.1}", "--port", "${API_PORT:-8000}"]
     # "healthy" en `docker compose ps` significa que /health ya reporta el modelo cargado.
+    # Lee el mismo API_PORT que uvicorn, así que no se desalinea al cambiar el puerto.
     healthcheck:
-      test: ["CMD", "python", "-c", "import json,sys,urllib.request; sys.exit(0 if json.load(urllib.request.urlopen('http://127.0.0.1:8000/health'))['model_loaded'] else 1)"]
+      test: ["CMD", "python", "-c", "import json,os,sys,urllib.request; sys.exit(0 if json.load(urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('API_PORT','8000')))['model_loaded'] else 1)"]
       interval: 15s
       timeout: 5s
       retries: 5
