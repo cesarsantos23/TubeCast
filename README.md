@@ -80,6 +80,7 @@ Cada persona llena su propio `.env` con sus accesos. **No se comparte ni se sube
 | `UC_MODEL_NAME`, `MODEL_ALIAS` | `workspace.default.pcd_otono_2026_tubecast` y `champion` |
 | `MODEL_SOURCE` | `registry` (predeterminado) o `local` (artefacto propio en `artifacts/`) |
 | `API_HOST` | Dirección de escucha de la API en Compose (`127.0.0.1` en EC2) |
+| `API_PORT`, `UI_PORT` | Puertos de la API y de Streamlit (8000 y 8501 por omisión). Compose arma con ellos el comando de uvicorn, el healthcheck, la URL que recibe la interfaz y el puerto de Streamlit |
 
 ## 6. Entrenamiento (flow de Prefect)
 
@@ -137,7 +138,7 @@ Nombres que usamos en todo el proyecto:
 | Contenedor | `tubecast-api-container` | `tubecast-ui-container` |
 | Dockerfile | `src/api/Dockerfile` | `src/frontend/Dockerfile` |
 | Contexto de construcción | raíz del repo (`.`) | raíz del repo (`.`) |
-| Puerto | 8000 | 8501 |
+| Puerto | `API_PORT` (8000) | `UI_PORT` (8501) |
 
 El contexto es la raíz porque la API es el paquete `src.api` y `requirements.txt` está en la raíz. `.dockerignore` deja fuera `.env`, `.venv`, `.git`, datos, modelos y notebooks; cada Dockerfile copia sólo su carpeta de `src/`.
 
@@ -227,6 +228,26 @@ Después, en la consola de AWS: **Instance state → Stop instance** hasta ver `
 
 Si cambia tu IP pública, actualiza el origen de la regla SSH a *My IP* antes de conectarte y revisa la IPv4 pública actual de la instancia (cambia en cada arranque).
 
+### 9.1 Reproducir la demostración de EC2 (modelo copiado, `MODEL_SOURCE=local`)
+
+En la demostración de la Tarea 8, quien desplegó no usó el Registry desde EC2: la API sirvió una **copia privada** de la versión `champion`. Para repetir ese modo:
+
+1. **Obtener la copia.** Quien tiene acceso a Databricks ejecuta el flow (sección 6) o descarga la versión `champion`; el flow deja `artifacts/champion_model.pkl` y `artifacts/champion_metadata.json` (ignorados por Git). La copia vigente es la **versión 2** de `workspace.default.pcd_otono_2026_tubecast` (`random-forest`), run `b97c1d165d5a4e2fb8841c784302a456`, `test_rmse` = 2,017,901, según su `champion_metadata.json`.
+2. **Trasladarla en privado** (nunca por Git, correo público ni chat del grupo). Desde la computadora que tiene los archivos:
+
+   ```bash
+   scp -i "RUTA_LLAVE" artifacts/champion_model.pkl artifacts/champion_metadata.json \
+       ubuntu@IP_PUBLICA_EC2:~/proyecto/TubeCast/artifacts/
+   ```
+
+   Deben quedar en `~/proyecto/TubeCast/artifacts/`, que Compose monta en sólo lectura en `/code/artifacts` del contenedor de la API.
+3. **Cambiar la fuente del modelo** en el `.env` de la instancia: `MODEL_SOURCE=local` (las variables de Databricks pueden quedar vacías).
+4. **Arrancar** con `sudo docker compose -f docker-compose.yaml up --build -d`.
+5. **Confirmar el origen** con `curl http://127.0.0.1:${API_PORT:-8000}/health`. Debe responder `"model_source":"artefacto local artifacts/champion_model.pkl (copia de workspace.default.pcd_otono_2026_tubecast versión 2)"`, `"model_version":"2"` y `"model_family":"random-forest"`. Si dice `registry ...`, la API no está usando la copia.
+6. **Comprobar la salida** con la entrada de referencia del informe (sección 7): `[3529320, 3816846, 1660823, 3210395, 3791115, 2218409, 1034500, 3077739, 3434652, 838785, 1615544, 1548594, 2100450, 1950300]` → **4,156,220** vistas estimadas con la versión 2.
+
+Para volver al modo normal, `MODEL_SOURCE=registry` con accesos propios de Databricks.
+
 ## 10. Evidencias
 
 Cada imagen está en `evidencia/` y se interpreta en el [informe](informe/informe-final.ipynb) y en los notebooks 08 y 09.
@@ -242,7 +263,7 @@ Cada imagen está en `evidencia/` y se interpreta en el [informe](informe/inform
 | API: entrada inválida | [t7-07-api-invalida.png](evidencia/t7-07-api-invalida.png) |
 | Frontend integrado | [t7-08-frontend.png](evidencia/t7-08-frontend.png) |
 | Ambiente y builds | [t8-01-uv-sync-builds.png](evidencia/t8-01-uv-sync-builds.png) |
-| Integración en contenedores | Demostrada en EC2: [t8-04](evidencia/t8-04-ec2-despliegue.png) y [t8-05](evidencia/t8-05-prediccion-remota.png) (Docker Desktop local no tenía espacio en disco) |
+| Integración en contenedores | Demostrada en EC2: [t8-04](evidencia/t8-04-ec2-despliegue.png) y [t8-05](evidencia/t8-05-prediccion-remota.png). La comprobación en Docker Desktop local sigue pendiente por falta de espacio en disco (ver informe, sección 9) |
 | Instancia y red | [t8-03-ec2-instancia-red.png](evidencia/t8-03-ec2-instancia-red.png) |
 | Despliegue en EC2 | [t8-04-ec2-despliegue.png](evidencia/t8-04-ec2-despliegue.png) |
 | Predicción remota | [t8-05-prediccion-remota.png](evidencia/t8-05-prediccion-remota.png) |

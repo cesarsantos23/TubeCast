@@ -12,8 +12,14 @@ LOOKBACK = 14
 # Las cohortes publicadas en los últimos días de la descarga todavía no acumulan
 # sus vistas: se descartan para que todas las cohortes tengan al menos este
 # número de días de antigüedad al momento de la instantánea.
+# Regla vigente (la que produjo los modelos registrados): el corte se calcula como
+# la fecha de publicación más reciente del lote menos DIAS_MADURACION días. La
+# instantánea de noviembre de 2026 no guardó la fecha de extracción, así que esa
+# fecha es la referencia reproducible que sí está en los datos. Desde esta versión,
+# cada descarga nueva guarda su fecha de extracción en EXTRACCION_JSON_PATH.
 DIAS_MADURACION = 30
 RAW_PARQUET_PATH = Path("data/raw/mlb_raw_videos.parquet")
+EXTRACCION_JSON_PATH = Path("data/raw/mlb_raw_videos_extraccion.json")
 PROCESSED_PARQUET_PATH = Path("data/processed/mlb_daily_series.parquet")
 
 
@@ -105,6 +111,13 @@ def descargar_datos_mlb(
     df = pd.DataFrame(rows).sort_values("date").reset_index(drop=True)
     RAW_PARQUET_PATH.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(RAW_PARQUET_PATH, index=False)
+    # Fecha de extracción junto a la instantánea (para poder auditar el corte de maduración).
+    import json
+    EXTRACCION_JSON_PATH.write_text(json.dumps({
+        "fecha_extraccion_utc": pd.Timestamp.now(tz="UTC").isoformat(),
+        "videos": int(len(df)),
+        "publicacion_mas_reciente": str(df["published_at"].max()),
+    }, indent=2), encoding="utf-8")
     print(f"Archivo Parquet guardado en: {RAW_PARQUET_PATH} ({len(df)} registros)")
     return df
 
@@ -117,8 +130,10 @@ def construir_serie_diaria(df_raw: pd.DataFrame, dias_maduracion: int = DIAS_MAD
     de las vistas acumuladas de esos videos *al momento de la descarga* (la API solo
     entrega el conteo actual). No son las vistas recibidas el día t.
 
-    Se descartan los últimos `dias_maduracion` días (cohortes inmaduras) y se
-    rellenan con 0 los días sin publicaciones.
+    Se descartan las cohortes posteriores a (publicación más reciente del lote -
+    `dias_maduracion` días), es decir, las inmaduras, y se rellenan con 0 los días
+    sin publicaciones. El corte NO se calcula desde la fecha de extracción, que la
+    instantánea vigente no registró (ver informe/informe-final.ipynb, sección 3).
     """
     df = df_raw.copy()
     df["date"] = pd.to_datetime(df["date"]).dt.tz_localize(None).dt.normalize()
